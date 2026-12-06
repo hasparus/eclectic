@@ -7,6 +7,12 @@ export { ignorePatterns, overrides } from "./oxlint.config.ts";
 /** perfectionist default: natural, ascending. */
 const natural: DummyRule = ["warn", { order: "asc", type: "natural" }];
 
+/** Put common discriminant names before the fields they select. */
+const discriminantFirst = {
+  customGroups: [{ elementNamePattern: "^(kind|ok|type)$", groupName: "discriminant" }],
+  groups: ["discriminant", "unknown"],
+};
+
 /**
  * The base, plus perfectionist's sorting rules. They were in the base until
  * 0.5.0; they are a preset of their own now, so a repo that does not want its
@@ -27,7 +33,10 @@ export default defineConfig({
     "perfectionist/sort-decorators": natural,
     "perfectionist/sort-exports": natural,
     "perfectionist/sort-heritage-clauses": natural,
-    "perfectionist/sort-interfaces": natural,
+    "perfectionist/sort-interfaces": [
+      "warn",
+      { ...discriminantFirst, order: "asc", type: "natural" },
+    ],
     "perfectionist/sort-intersection-types": natural,
     "perfectionist/sort-jsx-props": "warn",
     "perfectionist/sort-maps": natural,
@@ -36,6 +45,7 @@ export default defineConfig({
     "perfectionist/sort-object-types": [
       "warn",
       {
+        ...discriminantFirst,
         order: "asc",
         partitionByComment: true,
         type: "natural",

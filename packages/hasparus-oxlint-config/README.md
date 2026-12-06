@@ -31,10 +31,10 @@ run through oxlint's `jsPlugins` and travel with this package.
 
 ## Sorting
 
-The base does not sort anything. For perfectionist's sorting rules — object
-keys, union members, JSX props, interfaces and the rest, all natural order —
-import the other preset instead. It is the base plus those rules, and exports
-the same `ignorePatterns`:
+The base does not sort anything. For perfectionist's sorting rules, import
+`/with-sorting`. It puts `kind`, `ok`, and `type` first in object types and
+interfaces, with the remaining fields in natural order. It exports the same
+`ignorePatterns` as the base:
 
 ```ts
 import base, { ignorePatterns } from "@hasparus/oxlint-config/with-sorting";

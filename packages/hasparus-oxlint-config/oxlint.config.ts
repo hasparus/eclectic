@@ -769,7 +769,8 @@ export default defineConfig({
     "typescript/only-throw-error": "error",
     "typescript/prefer-find": "warn",
     "typescript/prefer-includes": "warn",
-    "typescript/prefer-nullish-coalescing": "warn",
+    /** An empty string may need to fall through to a default; `??` keeps it. */
+    "typescript/prefer-nullish-coalescing": ["warn", { ignorePrimitives: { string: true } }],
     "typescript/prefer-optional-chain": "warn",
     "typescript/prefer-promise-reject-errors": "warn",
     "typescript/prefer-readonly": "warn",
@@ -807,7 +808,8 @@ export default defineConfig({
     "unicorn/no-array-method-this-argument": "warn",
     "unicorn/no-array-reduce": "warn",
     "unicorn/no-array-reverse": "warn",
-    "unicorn/no-await-expression-member": "warn",
+    /** Next.js uses `(await params).slug` and `(await cookies()).get(...)`. */
+    "unicorn/no-await-expression-member": "off",
     "unicorn/no-await-in-promise-methods": "error",
     "unicorn/no-console-spaces": "warn",
     "unicorn/no-document-cookie": "warn",

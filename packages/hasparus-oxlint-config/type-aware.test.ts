@@ -38,6 +38,26 @@ test("without `options.typeAware` the same rules report nothing at all", () => {
   for (const rule of TYPE_AWARE_RULES) expect(found["src/a.ts"]).not.toContain(rule);
 });
 
+test("prefer-nullish-coalescing permits string fallbacks but still reports numeric ones", () => {
+  const rule = "typescript/prefer-nullish-coalescing";
+  const found = lint([
+    [
+      "src/label.ts",
+      `${SENTINEL}export const label = (value: string | null) => value || "Untitled";
+`,
+    ],
+    [
+      "src/count.ts",
+      `${SENTINEL}export const count = (value: number | null) => value || 10;
+`,
+    ],
+  ]);
+
+  expect(found["src/label.ts"]).toContain(SENTINEL_RULE);
+  expect(found["src/label.ts"]).not.toContain(rule);
+  expect(found["src/count.ts"]).toContain(rule);
+});
+
 /**
  * Whatever oxlint writes to stderr while loading a config that imports this
  * one. The fixture imports it for the side effect alone and exports rules of

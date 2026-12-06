@@ -101,6 +101,61 @@ test("sorting lives in /with-sorting, and nowhere in the base", () => {
   expect({ ...withSorting.rules }).toMatchObject({ ...config.rules });
 });
 
+test("the sorting preset puts discriminants first and sorts the remaining fields", () => {
+  const found = lint(
+    [
+      [
+        "src/sorted.ts",
+        `${SENTINEL}export type Result = { ok: true; data: string; elapsed: number };
+export interface Event { kind: "click"; source: string; x: number }
+`,
+      ],
+      [
+        "src/discriminant-last.ts",
+        `${SENTINEL}export type Result = { data: string; elapsed: number; ok: true };
+export interface Event { source: string; type: "click"; x: number }
+`,
+      ],
+      [
+        "src/unsorted-fields.ts",
+        `${SENTINEL}export type Result = { ok: true; elapsed: number; data: string };
+export interface Event { kind: "click"; x: number; source: string }
+`,
+      ],
+    ],
+    {
+      ...withSorting,
+      jsPlugins: withSorting.jsPlugins.map((entry) =>
+        entry === "eslint-plugin-perfectionist"
+          ? { name: "perfectionist", specifier: import.meta.resolve(entry) }
+          : entry,
+      ),
+    },
+  );
+
+  expect(found["src/sorted.ts"]).toContain(SENTINEL_RULE);
+  for (const rule of ["perfectionist/sort-object-types", "perfectionist/sort-interfaces"]) {
+    expect(found["src/sorted.ts"]).not.toContain(rule);
+    expect(found["src/discriminant-last.ts"]).toContain(rule);
+    expect(found["src/unsorted-fields.ts"]).toContain(rule);
+  }
+});
+
+test("inline member access on an awaited value is allowed", () => {
+  const found = lint([
+    [
+      "app/page.tsx",
+      `${SENTINEL}export async function Page(params: Promise<{ slug: string }>) {
+  return (await params).slug;
+}
+`,
+    ],
+  ]);
+
+  expect(found["app/page.tsx"]).toContain(SENTINEL_RULE);
+  expect(found["app/page.tsx"]).not.toContain("unicorn/no-await-expression-member");
+});
+
 /**
  * landmines is a dependency named by resolved `file:` URL, so unlike the
  * plugins named by package it loads from the fixture's temp dir too.
