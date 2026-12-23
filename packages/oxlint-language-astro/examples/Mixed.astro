@@ -1,0 +1,17 @@
+---
+interface Props { title: string }
+const { title } = Astro.props;
+let count = 0;
+const unused = 42;
+debugger;
+---
+<!-- eslint-disable-next-line astro/no-set-html-directive -->
+<p set:html={title} />
+<p title="🌵" set:html={title} />
+<button onclick={() => count++}>{count}</button>
+<script>
+  debugger;
+</script>
+<script is:inline>
+  debugger;
+</script>

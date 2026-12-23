@@ -1,0 +1,61 @@
+import { markupComments, markupReferences } from "./markup.js";
+import { parseForESLint } from "./parser.js";
+
+type Parsed = ReturnType<typeof parseForESLint>;
+type Loaded = {
+  languageId: "astro";
+  ast: Parsed["ast"] & Record<string, unknown>;
+  transform: null;
+  isESTree: true;
+  scopeManager: Parsed["scopeManager"];
+  parserServices: Parsed["services"];
+  markupReferences: ReturnType<typeof markupReferences>;
+  markupComments: ReturnType<typeof markupComments>;
+};
+
+const astro = {
+  meta: { name: "astro" },
+  defaultFiles: [".astro"],
+  visitorKeys: {
+    nodes: {
+      AstroFragment: { children: ["AstroChild"] as [string] },
+      AstroHTMLComment: {},
+      AstroDoctype: {},
+      AstroRawText: {},
+      AstroShorthandAttribute: { name: "JSXIdentifier", value: "JSXExpressionContainer" },
+      AstroTemplateLiteralAttribute: { name: "JSXAttributeName", value: "JSXExpressionContainer" },
+    },
+    unions: {
+      JSXAttributeName: ["JSXIdentifier", "JSXNamespacedName"],
+      AstroChild: [
+        "JSXElement",
+        "JSXFragment",
+        "JSXExpressionContainer",
+        "JSXText",
+        "JSXSpreadChild",
+        "AstroHTMLComment",
+        "AstroDoctype",
+        "AstroRawText",
+      ],
+    },
+  },
+
+  parse(filePath: string, sourceText: string): Parsed {
+    return parseForESLint(sourceText, { filePath });
+  },
+
+  load(_filePath: string, parsed: Parsed): Loaded {
+    return {
+      languageId: "astro",
+      ast: parsed.ast as Loaded["ast"],
+      transform: null,
+      isESTree: true,
+      scopeManager: parsed.scopeManager,
+      parserServices: parsed.services,
+      markupReferences: markupReferences(parsed),
+      markupComments: markupComments(parsed),
+    };
+  },
+};
+
+export default astro;

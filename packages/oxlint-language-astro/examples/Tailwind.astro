@@ -1,0 +1,6 @@
+---
+const label: string = "hello";
+---
+<div title="café 🌵" class="p-4 invalid-template-utility-probe">{label}</div>
+<div class:list={['p-4', label && 'invalid-list-utility-probe']} />
+{[0].map((n) => <span class={n ? 'p-4' : 'invalid-nested-class-probe'}>{n}</span>)}
