@@ -43,6 +43,98 @@ index 4ef55220..4da3d1af 100644
 +
    return file;
  }
+diff --git a/crates/oxc_linter/src/context/host.rs b/crates/oxc_linter/src/context/host.rs
+index bb51b11f..d07a74c4 100644
+--- a/crates/oxc_linter/src/context/host.rs
++++ b/crates/oxc_linter/src/context/host.rs
+@@ -88,4 +88,27 @@ impl<'a> ContextSubHost<'a> {
+     }
+
++    pub(crate) fn take_block_directives(&mut self, respect: bool) -> Vec<(Span, Span)> {
++        if self.disable_directives.disable_rule_comments().is_empty() {
++            return vec![];
++        }
++        let builder =
++            DisableDirectivesBuilder::new().with_respect_eslint_disable_directives(respect);
++        let source = self.source_text();
++        let (blocks, local): (Vec<_>, Vec<_>) =
++            self.semantic.comments().iter().cloned().partition(|comment| {
++                builder.is_block_directive(comment.content_span().source_text(source))
++            });
++        if !blocks.is_empty() {
++            self.disable_directives = builder.build(source, &local);
++        }
++        let offset = self.source_text_offset;
++        blocks
++            .into_iter()
++            .map(|comment| {
++                (comment.span.move_right(offset), comment.content_span().move_right(offset))
++            })
++            .collect()
++    }
++
+     /// Shared reference to the [`Semantic`] analysis
+     #[inline]
+diff --git a/crates/oxc_linter/src/disable_directives.rs b/crates/oxc_linter/src/disable_directives.rs
+index 6b640836..cb4141d4 100644
+--- a/crates/oxc_linter/src/disable_directives.rs
++++ b/crates/oxc_linter/src/disable_directives.rs
+@@ -369,4 +369,5 @@ pub struct DisableDirectives {
+     /// (comments in markup, such as `<!-- eslint-disable -->`)
+     unfixable_comment_spans: Box<[Span]>,
++    pub(crate) isolated_sections: Vec<(u32, Span)>,
+ }
+
+@@ -396,6 +397,13 @@ impl DisableDirectives {
+         let mut used_disable_comments = vec![];
+         let mut unfixable_comment_spans = vec![];
++        let mut isolated_sections = vec![];
+
+         for (directives, offset) in sections {
++            isolated_sections.extend(
++                directives
++                    .isolated_sections
++                    .into_iter()
++                    .map(|(before, range)| (before + offset, range.move_right(offset))),
++            );
+             unfixable_comment_spans.extend(
+                 directives.unfixable_comment_spans.iter().map(|span| span.move_right(offset)),
+@@ -443,4 +451,5 @@ impl DisableDirectives {
+             source_hash: None,
+             unfixable_comment_spans: unfixable_comment_spans.into_boxed_slice(),
++            isolated_sections,
+         }
+     }
+@@ -495,5 +504,10 @@ impl DisableDirectives {
+             };
+
+-            if !rule_matches {
++            if !rule_matches
++                || self.isolated_sections.iter().any(|(before, section)| {
++                    interval.val.comment_span().start < *before
++                        && (section.start..section.end).contains(&span.start)
++                })
++            {
+                 continue;
+             }
+@@ -655,4 +669,11 @@ impl DisableDirectivesBuilder {
+     }
+
++    pub(crate) fn is_block_directive(&self, text: &str) -> bool {
++        matches!(
++            self.match_directive(text.trim_start()),
++            Some((_, DirectiveKind::Disable | DirectiveKind::Enable, _))
++        )
++    }
++
+     pub fn build(mut self, source_text: &str, comments: &[Comment]) -> DisableDirectives {
+         self.build_impl(
+@@ -682,4 +703,5 @@ impl DisableDirectivesBuilder {
+         DisableDirectives {
+             unfixable_comment_spans: self.unfixable_comment_spans.into_boxed_slice(),
++            isolated_sections: vec![],
+             intervals: self.intervals,
+             disable_rule_comments: self.disable_rule_comments.into_boxed_slice(),
 diff --git a/crates/oxc_linter/src/external_linter.rs b/crates/oxc_linter/src/external_linter.rs
 index a6c876b2..63a4bf6c 100644
 --- a/crates/oxc_linter/src/external_linter.rs
@@ -57,7 +149,7 @@ index a6c876b2..63a4bf6c 100644
      /// The syntax error that `parse` of the plugin threw, if it has a position.
      /// Then no rule ran, and the other fields are empty.
 diff --git a/crates/oxc_linter/src/language_file.rs b/crates/oxc_linter/src/language_file.rs
-index 60b73e83..090aa539 100644
+index 60b73e83..4789ab8a 100644
 --- a/crates/oxc_linter/src/language_file.rs
 +++ b/crates/oxc_linter/src/language_file.rs
 @@ -84,4 +84,6 @@ pub struct LanguageFileResult {
@@ -67,14 +159,45 @@ index 60b73e83..090aa539 100644
 +    pub(crate) script_rules: Vec<(ExternalRuleId, ExternalOptionsId, AllowWarnDeny)>,
  }
 
-@@ -222,4 +224,6 @@ impl Linter {
+@@ -96,6 +98,7 @@ impl LanguageFileResult {
+         source_text: &str,
+         respect_eslint_disable_directives: bool,
++        frontmatter: Vec<(Span, Span)>,
+     ) -> Option<DisableDirectives> {
+-        if self.markup_comments.is_empty() {
++        if self.markup_comments.is_empty() && frontmatter.is_empty() {
+             return None;
+         }
+@@ -104,4 +107,8 @@ impl LanguageFileResult {
+
+         let mut groups = BTreeMap::<u32, Vec<(Span, Span)>>::new();
++        let boundary = frontmatter.last().map(|(outer, _)| outer.end);
++        if boundary.is_some() {
++            groups.insert(source_len, frontmatter);
++        }
+         for comment in &self.markup_comments {
+             // A plugin can return a `scopeEnd` inside a character (for example between the two
+@@ -147,5 +154,11 @@ impl LanguageFileResult {
+             (directives, 0)
+         });
+-        Some(DisableDirectives::merge_sections(groups))
++        let mut directives = DisableDirectives::merge_sections(groups);
++        if let Some(end) = boundary {
++            directives
++                .isolated_sections
++                .extend(self.script_ranges.iter().map(|&range| (end, range)));
++        }
++        Some(directives)
+     }
+ }
+@@ -222,4 +235,6 @@ impl Linter {
              markup_references,
              markup_comments,
 +            script_ranges,
 +            script_rule_indices,
              parse_error,
          } = match output {
-@@ -316,4 +320,10 @@ impl Linter {
+@@ -316,4 +331,10 @@ impl Linter {
          }
 
 +        result.script_ranges =
@@ -85,8 +208,36 @@ index 60b73e83..090aa539 100644
 +            .collect();
          result.markup_references = markup_references.map(|references| {
              references
+@@ -378,5 +399,5 @@ mod tests {
+             ..LanguageFileResult::default()
+         };
+-        let directives = result.markup_directives(source_text, true).unwrap();
++        let directives = result.markup_directives(source_text, true, vec![]).unwrap();
+
+         // `no-console` covers the template only
+@@ -402,5 +423,5 @@ mod tests {
+             ..LanguageFileResult::default()
+         };
+-        let directives = result.markup_directives(source_text, true).unwrap();
++        let directives = result.markup_directives(source_text, true, vec![]).unwrap();
+         assert!(!directives.contains("no-debugger", span_of(source_text, "debugger;")));
+     }
+@@ -443,5 +464,5 @@ mod tests {
+             ..LanguageFileResult::default()
+         };
+-        let directives = result.markup_directives(source_text, true).unwrap();
++        let directives = result.markup_directives(source_text, true, vec![]).unwrap();
+         assert!(directives.contains("no-debugger", span_of(source_text, "<p></p>")));
+     }
+@@ -458,5 +479,5 @@ mod tests {
+             ..LanguageFileResult::default()
+         };
+-        let directives = result.markup_directives(source_text, false).unwrap();
++        let directives = result.markup_directives(source_text, false, vec![]).unwrap();
+         assert!(!directives.contains("no-console", span_of(source_text, "<a></a>")));
+     }
 diff --git a/crates/oxc_linter/src/lib.rs b/crates/oxc_linter/src/lib.rs
-index 76247374..b089efa9 100644
+index 76247374..ee80435d 100644
 --- a/crates/oxc_linter/src/lib.rs
 +++ b/crates/oxc_linter/src/lib.rs
 @@ -275,4 +275,10 @@ pub struct Linter {
@@ -100,7 +251,46 @@ index 76247374..b089efa9 100644
 +
  impl Linter {
      pub fn new(
-@@ -547,24 +553,30 @@ impl Linter {
+@@ -386,5 +392,5 @@ impl Linter {
+         path: &Path,
+         source_text: Option<&'a str>,
+-        context_sub_hosts: Vec<ContextSubHost<'a>>,
++        mut context_sub_hosts: Vec<ContextSubHost<'a>>,
+         allocator: &'a Allocator,
+         js_allocator_pool: Option<&AllocatorPool>,
+@@ -420,11 +426,26 @@ impl Linter {
+         // Directives in the comments of the markup, such as `<!-- eslint-disable -->`, and the uses
+         // of top-level script variables in the markup.
++        let astro = path.extension().is_some_and(|ext| ext == "astro");
++        let has_frontmatter = astro
++            && source_text.zip(context_sub_hosts.first()).is_some_and(|(text, section)| {
++                text.get(..section.source_text_offset() as usize)
++                    .and_then(|before| before.strip_suffix("---"))
++                    .is_some_and(|before| before.trim_start_matches('\u{feff}').trim().is_empty())
++            });
+         let markup_directives = language_file.as_ref().zip(source_text).and_then(|(file, text)| {
+-            file.markup_directives(text, self.respect_eslint_disable_directives())
++            let respect = self.respect_eslint_disable_directives();
++            let frontmatter = if has_frontmatter {
++                context_sub_hosts[0].take_block_directives(respect)
++            } else {
++                vec![]
++            };
++            file.markup_directives(text, respect, frontmatter)
+         });
+-        let markup_uses =
+-            language_file.as_ref().and_then(|file| file.markup_references.as_deref()).map(
+-                |references| markup_uses_of_file(path, source_text, &context_sub_hosts, references),
+-            );
++        let markup_uses = language_file
++            .as_ref()
++            .and_then(|file| file.markup_references.as_deref())
++            .map(|references| {
++                MarkupUses::new(if astro && !has_frontmatter { &[] } else { references }, astro)
++            });
+
+         let mut ctx_host = Rc::new(
+@@ -547,24 +568,30 @@ impl Linter {
          }
 
 -        // Pass 2: Run JS plugin rules on every sub host in turn.
@@ -148,7 +338,7 @@ index 76247374..b089efa9 100644
 +                }
                  if !ctx_host.next_sub_host() {
                      break;
-@@ -572,4 +584,7 @@ impl Linter {
+@@ -572,4 +599,7 @@ impl Linter {
              }
          }
 +        if let Some(file) = language_file {
@@ -156,14 +346,21 @@ index 76247374..b089efa9 100644
 +        }
          if let Some(error) = language_plugin_error {
              ctx_host.add_language_file_diagnostics(vec![(error, vec![])], None);
-@@ -744,5 +759,5 @@ impl Linter {
+@@ -673,5 +703,5 @@ impl Linter {
+         }
+         let markup_directives = language_file.as_ref().and_then(|file| {
+-            file.markup_directives(source_text, self.respect_eslint_disable_directives())
++            file.markup_directives(source_text, self.respect_eslint_disable_directives(), vec![])
+         });
+         let mut messages: Vec<Message> = language_file
+@@ -744,5 +774,5 @@ impl Linter {
      fn run_external_rules<'a>(
          &self,
 -        external_rules: &[(ExternalRuleId, ExternalOptionsId, AllowWarnDeny)],
 +        external_rules: ScriptRules<'_>,
          path: &Path,
          ctx_host: &mut Rc<ContextHost<'a>>,
-@@ -751,8 +766,4 @@ impl Linter {
+@@ -751,8 +781,4 @@ impl Linter {
          rule_timing_store: Option<&RuleTimingStore>,
      ) {
 -        if external_rules.is_empty() {
@@ -172,28 +369,28 @@ index 76247374..b089efa9 100644
 -
          let ctx_host = Rc::get_mut(ctx_host).unwrap();
 
-@@ -831,5 +842,5 @@ impl Linter {
+@@ -831,5 +857,5 @@ impl Linter {
      fn run_external_rules<'a>(
          &self,
 -        _external_rules: &[(ExternalRuleId, ExternalOptionsId, AllowWarnDeny)],
 +        _external_rules: ScriptRules<'_>,
          _path: &Path,
          _ctx_host: &mut Rc<ContextHost<'a>>,
-@@ -849,5 +860,5 @@ impl Linter {
+@@ -849,5 +875,5 @@ impl Linter {
      fn clone_into_fixed_size_allocator_and_run_external_rules(
          &self,
 -        external_rules: &[(ExternalRuleId, ExternalOptionsId, AllowWarnDeny)],
 +        external_rules: ScriptRules<'_>,
          path: &Path,
          ctx_host: &ContextHost<'_>,
-@@ -925,5 +936,5 @@ impl Linter {
+@@ -925,5 +951,5 @@ impl Linter {
      fn convert_and_call_external_linter(
          &self,
 -        external_rules: &[(ExternalRuleId, ExternalOptionsId, AllowWarnDeny)],
 +        ScriptRules { rules: external_rules, markup_directives }: ScriptRules<'_>,
          path: &Path,
          ctx_host: &ContextHost<'_>,
-@@ -1096,5 +1107,10 @@ impl Linter {
+@@ -1096,5 +1122,10 @@ impl Linter {
                      // plugin's own name (`vue/no-v-html` for `vuejs/no-v-html`)
                      let directive_rule_names = self.config.directive_rule_names(external_rule_id);
 -                    if ctx_host.disable_directives().contains_any(&directive_rule_names, span) {
@@ -205,3 +402,31 @@ index 76247374..b089efa9 100644
 +                    {
                          continue;
                      }
+@@ -1220,27 +1251,4 @@ impl Linter {
+ }
+
+-/// Get the uses of top-level script variables in the markup of a file.
+-///
+-/// In Astro files, the markup can use only the variables of the frontmatter, which is the first
+-/// section. `<script>` tags are client scripts. So without a frontmatter, no section gets markup uses.
+-fn markup_uses_of_file(
+-    path: &Path,
+-    source_text: Option<&str>,
+-    context_sub_hosts: &[ContextSubHost<'_>],
+-    references: &[external_linter::MarkupReference],
+-) -> MarkupUses {
+-    if path.extension().is_none_or(|ext| ext != "astro") {
+-        return MarkupUses::new(references, false);
+-    }
+-    let has_frontmatter =
+-        source_text.zip(context_sub_hosts.first()).is_some_and(|(text, sub_host)| {
+-            let offset = sub_host.source_text_offset() as usize;
+-            text.get(..offset)
+-                .and_then(|before| before.strip_suffix("---"))
+-                .is_some_and(|before| before.trim_start_matches('\u{feff}').trim().is_empty())
+-        });
+-    MarkupUses::new(if has_frontmatter { references } else { &[] }, true)
+-}
+-
+ /// Metadata written to end of buffer.
+ ///
