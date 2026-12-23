@@ -82,7 +82,7 @@
     },
     "packages/oxlint-language-astro": {
       "name": "@hasparus/oxlint-language-astro",
-      "version": "0.1.0-alpha.0",
+      "version": "0.1.0",
       "dependencies": {
         "@typescript-eslint/parser": "8.74.0",
         "astro-eslint-parser": "3.2.0",
