@@ -1,17 +1,28 @@
 {
   "name": "@hasparus/oxlint-language-astro",
-  "version": "0.0.0",
-  "description": "Experimental Astro language adapter for Oxlint",
-  "private": true,
+  "version": "0.1.0-alpha.0",
+  "description": "Astro template support for the experimental Oxlint languagePlugins API",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/hasparus/eclectic.git",
+    "directory": "packages/oxlint-language-astro"
+  },
+  "files": ["dist"],
+  "publishConfig": {
+    "access": "public",
+    "tag": "alpha"
+  },
   "type": "module",
   "engines": {
     "node": "^22.22.3 || ^24.16.0 || >=26.3.0"
   },
   "exports": "./dist/index.js",
+  "types": "./dist/index.d.ts",
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "lint": "oxlint --deny-warnings src test",
-    "test": "bun test"
+    "test": "bun test",
+    "prepack": "tsc -p tsconfig.json"
   },
   "dependencies": {
     "@typescript-eslint/parser": "8.74.0",
