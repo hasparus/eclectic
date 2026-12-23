@@ -5,9 +5,12 @@
   ],
   "jsPlugins": [
     { "name": "typed", "specifier": "@typescript-eslint/eslint-plugin" },
-    "eslint-plugin-astro"
+    "eslint-plugin-astro",
+    "eslint-plugin-better-tailwindcss"
   ],
+  "settings": { "better-tailwindcss": { "entryPoint": "examples/tailwind.css" } },
   "rules": {
+    "better-tailwindcss/no-unknown-classes": "error",
     "typed/no-misused-promises": "error",
     "typed/no-floating-promises": "error",
     "astro/no-set-html-directive": "error",

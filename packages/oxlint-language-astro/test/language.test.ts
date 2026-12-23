@@ -71,6 +71,25 @@ test("only resolved frontmatter bindings cross into the template, including nest
   ]);
 });
 
+test("only raw script bodies are candidates for separate client programs", () => {
+  const source = [
+    "---",
+    "const markup = '<script>not a program</script>';",
+    "---",
+    "<style>.café { display: flex }</style>",
+    "<!-- <script>ignored()</script> -->",
+    "<p is:raw>🌵</p>",
+    "<script>first()</script>",
+    '<div><script is:inline>\r\n  second("🌵")\r\n</script></div>',
+    '<script src="/other.js"></script>',
+  ].join("\r\n");
+  expect(load(source).scriptRanges.map((range) => source.slice(...range))).toEqual([
+    "first()",
+    '\r\n  second("🌵")\r\n',
+  ]);
+  expect(load("<div />").scriptRanges).toEqual([]);
+});
+
 test("markup comments exclude native script directives and raw text", () => {
   const source = [
     "---",
