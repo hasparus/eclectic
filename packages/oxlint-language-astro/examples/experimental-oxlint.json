@@ -1,0 +1,14 @@
+{
+  "categories": { "correctness": "off" },
+  "languagePlugins": ["../dist/index.js"],
+  "jsPlugins": ["eslint-plugin-astro", "eslint-plugin-better-tailwindcss"],
+  "settings": { "better-tailwindcss": { "entryPoint": "examples/tailwind.css" } },
+  "rules": {
+    "no-debugger": "error",
+    "no-unused-vars": "error",
+    "prefer-const": "error",
+    "astro/no-set-html-directive": "error",
+    "astro/no-set-text-directive": "error",
+    "better-tailwindcss/no-unknown-classes": "error"
+  }
+}
