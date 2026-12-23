@@ -39,6 +39,35 @@ In `.oxlintrc.json`:
 
 Run `node "$OXLINT_EXPERIMENTAL_CLI" src` with the prototype CLI, not `npx oxlint`.
 
+## Type-aware rules (source checkout, not in 0.1.0)
+
+By default, the plugin does not create a TypeScript program. To let JS rules ask for types in frontmatter and template expressions, set `options.project` to `true` for the nearest `tsconfig.json` or to a config path relative to the working directory. Include the `.astro` files in that project. The parser needs TypeScript 5 or 6 installed in the working directory; this example uses 5.9.3.
+
+```json
+{
+  "languagePlugins": [
+    { "name": "@hasparus/oxlint-language-astro", "options": { "project": true } }
+  ],
+  "overrides": [
+    {
+      "files": ["**/*.astro"],
+      "jsPlugins": [{ "name": "typed", "specifier": "@typescript-eslint/eslint-plugin" }],
+      "rules": { "typed/no-misused-promises": "error", "typed/no-floating-promises": "error" }
+    }
+  ]
+}
+```
+
+This uses `@typescript-eslint/eslint-plugin` and the parser’s node maps, not Oxlint’s `--type-aware` backend. It costs a TypeScript program per project. To try it from this directory after building the host and adapter:
+
+```sh
+node "$OXLINT_EXPERIMENTAL_CLI" -c examples/typed/experimental-oxlint.json examples/typed/Typed.astro
+```
+
+`save()` returns `Promise<boolean>` from another file. Expect a misused promise in the conditional and a floating promise in the callback, but no report for `ready()` returning `boolean`. Native `no-debugger` and Astro’s `set:html` rule also run.
+
+The separate [content-mapper route](https://github.com/oxc-project/oxc/discussions/29142) uses `tsrs-lint` and works without `project`. With the Phase 2 host, `@astrojs/ts-content-mapper@0.2.1` and a build of [tsrs#1257](https://github.com/oxc-project/tsrs/pull/1257), `--type-aware --run-external-code` also produced mapped template reports. The same test with `tsrs@7.1.0-rc.5` produced type errors under `--type-check` but no Astro lint reports from TSRS. Avoid enabling the same rule in both engines.
+
 ## Run the tests
 
 From the [Eclectic repository](https://github.com/hasparus/eclectic/tree/main/packages/oxlint-language-astro) root:
@@ -74,8 +103,12 @@ node "$OXLINT_EXPERIMENTAL_CLI" -c examples/experimental-oxlint.json examples/*.
 
 `examples/Mixed.astro` should report three `debugger` statements, one unused binding and one unsuppressed `set:html`. The other fixtures check scriptless markup and unknown Tailwind classes in `class`, `class:list` and a nested expression. A temporary fixture checks that a native fix and an Astro fix together match ESLint’s output byte for byte, including Unicode and CRLF.
 
+## Benchmark
+
+After building, run `node bench.mjs path/to/astro/src [path/to/baseline/dist/index.js]`. The optional baseline must produce the same references and comments for the supplied corpus. The benchmark alternates versions and reports medians over 21 measured rounds after five warmups. `load` measures only the adapter on parsed input. `parse + load` includes the parsers. Neither measures rule execution or CLI startup.
+
 ## Migration status
 
 On copies of [Zaduma’s 14 Astro files](https://github.com/hasparus/zaduma/tree/6647fc0/src), Better Tailwind CSS reported no unknown classes with the site’s CSS and exceptions. After adding three invalid classes per file, the prototype and ESLint agreed on all 42 messages, files and byte ranges. This compares one rule, not the entire lint configuration.
 
-Keep the existing Astro lint pass until the host ships and the remaining rules have been checked. Native Rust rules still don’t visit JS inside markup. Type-aware checks via [content mappers](https://github.com/oxc-project/oxc/discussions/29142) are separate. The earlier [custom-parser draft](https://github.com/oxc-project/oxc/pull/26236) is not a substitute: its parser path lost native script reports on our Astro fixture.
+Keep the existing Astro lint pass until the host ships and the remaining rules have been checked. Native Rust rules still don’t visit JS inside markup. On the prototype, JS plugins see client `<script>` bodies as raw text instead of separate programs. Native script rules still run. The parser also treats component-like text in `<textarea>` as markup and may count uses in compile-time-only directives. Don’t apply unused-variable fixes blindly.

@@ -40,11 +40,15 @@ const astro = {
     },
   },
 
-  parse(filePath: string, sourceText: string): Parsed {
-    return parseForESLint(sourceText, { filePath });
+  parse(
+    filePath: string,
+    sourceText: string,
+    options?: { project?: boolean | string } | null,
+  ): Parsed {
+    return parseForESLint(sourceText, { filePath, project: options?.project });
   },
 
-  load(_filePath: string, parsed: Parsed): Loaded {
+  load(_filePath: string, parsed: Parsed, sourceText: string): Loaded {
     return {
       languageId: "astro",
       ast: parsed.ast as Loaded["ast"],
@@ -52,7 +56,7 @@ const astro = {
       isESTree: true,
       scopeManager: parsed.scopeManager,
       parserServices: parsed.services,
-      markupReferences: markupReferences(parsed),
+      markupReferences: markupReferences(parsed, sourceText),
       markupComments: markupComments(parsed),
     };
   },
