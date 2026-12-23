@@ -1,0 +1,8 @@
+---
+import { ready, save } from './api';
+debugger;
+---
+<p>🌵 {save() ? 'saved' : 'error'}</p>
+<p>{ready() ? 'ready' : 'pending'}</p>
+{[1].map(n => { save(); return <p>{n}</p> })}
+<p set:html={Astro.props.html} />

@@ -1,0 +1,16 @@
+{
+  "categories": { "correctness": "off" },
+  "languagePlugins": [
+    { "name": "astro", "specifier": "../../dist/index.js", "options": { "project": true } }
+  ],
+  "jsPlugins": [
+    { "name": "typed", "specifier": "@typescript-eslint/eslint-plugin" },
+    "eslint-plugin-astro"
+  ],
+  "rules": {
+    "typed/no-misused-promises": "error",
+    "typed/no-floating-promises": "error",
+    "astro/no-set-html-directive": "error",
+    "no-debugger": "error"
+  }
+}

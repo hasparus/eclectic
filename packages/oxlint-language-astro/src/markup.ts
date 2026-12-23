@@ -1,4 +1,4 @@
-import { traverseNodes, type AST } from "astro-eslint-parser";
+import { type AST, traverseNodes } from "astro-eslint-parser";
 
 import type { parseForESLint } from "./parser.js";
 
@@ -12,18 +12,21 @@ type MarkupReference = {
 
 type MarkupComment = { range: AST.Range; text: string };
 
-export function markupReferences({ ast, scopeManager }: Parsed): MarkupReference[] | undefined {
+export function markupReferences(parsed: Parsed, source: string): MarkupReference[] | undefined {
+  const { ast, scopeManager } = parsed;
   const moduleScope = scopeManager.scopes.find((scope) => scope.type === "module");
   if (!moduleScope) return undefined;
 
   const fragment = ast.body.find((node) => node.type === "AstroFragment");
   const markupStart = fragment?.range[0] ?? ast.range[1];
+  const usesAstro = scopeManager.globalScope?.set.get("Astro")?.references.length;
   const references: MarkupReference[] = [];
   for (const variable of moduleScope.variables) {
     for (const ref of variable.references) {
       const { range } = ref.identifier;
       const implicit = "astroVirtualReference" in ref && ref.astroVirtualReference;
-      if (range[0] < markupStart && !implicit) continue;
+      if (implicit && (!variable.isTypeVariable || !usesAstro)) continue;
+      if (!implicit && range[0] < markupStart) continue;
 
       let kind: MarkupReference["kind"] = "read";
       if (ref.isTypeReference && !ref.isValueReference) kind = "type";
@@ -32,27 +35,61 @@ export function markupReferences({ ast, scopeManager }: Parsed): MarkupReference
       references.push({ name: variable.name, range, kind });
     }
   }
+  if (fragment && source.includes("client:only")) {
+    const candidates = new Set<string>();
+    for (const variable of moduleScope.variables) {
+      if (variable.references.length) continue;
+      for (const def of variable.defs) {
+        if (def.type !== "ImportBinding" || def.parent.importKind === "type") continue;
+        if (def.node.type === "ImportSpecifier" && def.node.importKind === "type") continue;
+        candidates.add(variable.name);
+      }
+    }
+    if (candidates.size) addClientOnlyImports(fragment, parsed.visitorKeys, candidates, references);
+  }
   return references.sort((a, b) => a.range[0] - b.range[0]);
 }
 
-export function markupComments({ ast, visitorKeys }: Parsed): MarkupComment[] {
+function addClientOnlyImports(
+  fragment: AST.AstroFragment,
+  visitorKeys: Parsed["visitorKeys"],
+  candidates: Set<string>,
+  references: MarkupReference[],
+) {
+  traverseNodes(fragment, {
+    visitorKeys,
+    enterNode(node) {
+      if (node.type !== "JSXOpeningElement") return;
+      let tag = node.name;
+      while (tag.type === "JSXMemberExpression") tag = tag.object;
+      if (tag.type !== "JSXIdentifier" || !candidates.has(tag.name)) return;
+      const clientOnly = node.attributes.some(
+        (attr) =>
+          "name" in attr &&
+          attr.name.type === "JSXNamespacedName" &&
+          attr.name.namespace.name === "client" &&
+          attr.name.name.name === "only",
+      );
+      if (clientOnly) references.push({ name: tag.name, range: tag.range, kind: "read" });
+    },
+    leaveNode() {},
+  });
+}
+
+export function markupComments({ ast }: Parsed): MarkupComment[] {
+  const fragment = ast.body.find((node) => node.type === "AstroFragment");
+  if (!fragment) return [];
+
   const comments: MarkupComment[] = [];
-  for (const fragment of ast.body) {
-    if (fragment.type !== "AstroFragment") continue;
-    traverseNodes(fragment, {
-      visitorKeys,
-      enterNode(node) {
-        if (node.type === "AstroHTMLComment") {
-          comments.push({ range: node.range, text: node.value });
-        }
-      },
-      leaveNode() {},
-    });
-    for (const { range, value } of ast.comments) {
-      if (range[0] >= fragment.range[0] && range[1] <= fragment.range[1]) {
-        comments.push({ range, text: value });
-      }
+  const tokens: readonly { type: string; value: string; range: AST.Range }[] = ast.tokens;
+  for (const token of tokens) {
+    if (token.type === "HTMLComment") {
+      comments.push({ range: token.range, text: token.value.slice(4, -3) });
     }
+  }
+  if (!ast.comments.length) return comments;
+  for (const { range, value } of ast.comments) {
+    if (range[0] >= fragment.range[0]) comments.push({ range, text: value });
   }
   return comments.sort((a, b) => a.range[0] - b.range[0]);
 }

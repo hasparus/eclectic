@@ -18,14 +18,14 @@ type Diagnostic = {
   labels: [{ span: { offset: number; length: number; line: number } }];
 };
 
-function lint(files: string[], fix = false) {
+function lint(files: string[], { fix = false, config = "examples/experimental-oxlint.json" } = {}) {
   if (!cli) throw new Error("Set OXLINT_EXPERIMENTAL_CLI to the built CLI");
   const result = spawnSync(
     process.env.OXLINT_NODE ?? "node",
     [
       cli,
       "-c",
-      "examples/experimental-oxlint.json",
+      config,
       "--format",
       "json",
       "--report-unused-disable-directives",
@@ -74,13 +74,24 @@ integration("one pass checks frontmatter, unsuppressed markup and both client sc
   ]);
 });
 
+integration("type-aware JS rules resolve imports inside Astro template expressions", () => {
+  const filename = "examples/typed/Typed.astro";
+  const reports = lint([filename], { config: "examples/typed/experimental-oxlint.json" });
+  expect(reports.sort((a, b) => a.line - b.line)).toEqual([
+    { filename, line: 3, code: "eslint(no-debugger)", text: "debugger;" },
+    { filename, line: 5, code: "typed(no-misused-promises)", text: "save()" },
+    { filename, line: 7, code: "typed(no-floating-promises)", text: "save();" },
+    { filename, line: 8, code: "astro(no-set-html-directive)", text: "set:html" },
+  ]);
+});
+
 integration("native and Astro fixes compose without changing Unicode or line endings", () => {
   const directory = mkdtempSync(join(root, "fix-test-"));
   try {
     const file = join(directory, "Fix.astro");
     const source = '---\r\nlet name = "🌵";\r\n---\r\n<p set:text={name} />\r\n';
     writeFileSync(file, source);
-    expect(lint([relative(root, file)], true)).toEqual([]);
+    expect(lint([relative(root, file)], { fix: true })).toEqual([]);
     const baseline = new Linter().verifyAndFix(
       source,
       [
