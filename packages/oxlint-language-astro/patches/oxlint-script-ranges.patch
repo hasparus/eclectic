@@ -1,0 +1,207 @@
+diff --git a/apps/oxlint/src-js/package/language_plugin.ts b/apps/oxlint/src-js/package/language_plugin.ts
+index 614f0584..dda14f7d 100644
+--- a/apps/oxlint/src-js/package/language_plugin.ts
++++ b/apps/oxlint/src-js/package/language_plugin.ts
+@@ -171,4 +171,5 @@ export interface LoadedLanguageFile {
+   /** Comments in the markup. */
+   markupComments?: MarkupComment[];
++  scriptRanges?: LanguageRange[];
+ }
+
+diff --git a/apps/oxlint/src-js/plugins/language.ts b/apps/oxlint/src-js/plugins/language.ts
+index 4ef55220..4da3d1af 100644
+--- a/apps/oxlint/src-js/plugins/language.ts
++++ b/apps/oxlint/src-js/plugins/language.ts
+@@ -265,8 +265,15 @@ export function lintLanguageFile(
+     );
+
++    const scriptRanges = languageFile?.loaded.scriptRanges;
+     const output = {
+       diagnostics,
+       markupReferences,
+       markupComments,
++      scriptRanges,
++      scriptRuleIndices: scriptRanges?.length
++        ? ruleIds.flatMap((id, i) =>
++            registeredRules[id].rule.meta?.docs?.requiresTypeChecking ? [] : [i],
++          )
++        : undefined,
+       timings:
+         timings === null ? undefined : { rules: timings, runtimeMs: performance.now() - start },
+@@ -525,4 +532,14 @@ function parseAndLoad(
+   }
+
++  if (
++    file.scriptRanges !== undefined
++    && (!Array.isArray(file.scriptRanges)
++      || !file.scriptRanges.every(
++        (range) => isRange(range) && range[0] < range[1] && range[1] <= sourceText.length,
++      ))
++  ) {
++    fail("must return non-empty ranges within the source in `scriptRanges`");
++  }
++
+   return file;
+ }
+diff --git a/crates/oxc_linter/src/external_linter.rs b/crates/oxc_linter/src/external_linter.rs
+index a6c876b2..63a4bf6c 100644
+--- a/crates/oxc_linter/src/external_linter.rs
++++ b/crates/oxc_linter/src/external_linter.rs
+@@ -145,4 +145,8 @@ pub struct LintLanguageFileOutput {
+     #[serde(default)]
+     pub markup_comments: Vec<MarkupComment>,
++    #[serde(default)]
++    pub script_ranges: Vec<[u32; 2]>,
++    #[serde(default)]
++    pub script_rule_indices: Vec<usize>,
+     /// The syntax error that `parse` of the plugin threw, if it has a position.
+     /// Then no rule ran, and the other fields are empty.
+diff --git a/crates/oxc_linter/src/language_file.rs b/crates/oxc_linter/src/language_file.rs
+index 60b73e83..090aa539 100644
+--- a/crates/oxc_linter/src/language_file.rs
++++ b/crates/oxc_linter/src/language_file.rs
+@@ -84,4 +84,6 @@ pub struct LanguageFileResult {
+     /// Comments in the markup.
+     pub markup_comments: Vec<MarkupComment>,
++    pub(crate) script_ranges: Vec<Span>,
++    pub(crate) script_rules: Vec<(ExternalRuleId, ExternalOptionsId, AllowWarnDeny)>,
+ }
+
+@@ -222,4 +224,6 @@ impl Linter {
+             markup_references,
+             markup_comments,
++            script_ranges,
++            script_rule_indices,
+             parse_error,
+         } = match output {
+@@ -316,4 +320,10 @@ impl Linter {
+         }
+
++        result.script_ranges =
++            script_ranges.into_iter().map(|[start, end]| to_utf8_span(start, end)).collect();
++        result.script_rules = script_rule_indices
++            .into_iter()
++            .filter_map(|index| external_rules.get(index).copied())
++            .collect();
+         result.markup_references = markup_references.map(|references| {
+             references
+diff --git a/crates/oxc_linter/src/lib.rs b/crates/oxc_linter/src/lib.rs
+index 76247374..b089efa9 100644
+--- a/crates/oxc_linter/src/lib.rs
++++ b/crates/oxc_linter/src/lib.rs
+@@ -275,4 +275,10 @@ pub struct Linter {
+ }
+
++#[derive(Clone, Copy)]
++struct ScriptRules<'a> {
++    rules: &'a [(ExternalRuleId, ExternalOptionsId, AllowWarnDeny)],
++    markup_directives: Option<&'a DisableDirectives>,
++}
++
+ impl Linter {
+     pub fn new(
+@@ -547,24 +553,30 @@ impl Linter {
+         }
+
+-        // Pass 2: Run JS plugin rules on every sub host in turn.
+-        // If a language plugin parsed the file, JS plugin rules have already run on the whole file,
+-        // so add their reports instead.
+-        if let Some(language_file) = language_file {
+-            ctx_host.add_language_file_diagnostics(
+-                language_file.diagnostics,
+-                markup_directives.as_ref(),
+-            );
++        let (script_rules, script_ranges) = if let Some(file) = &language_file {
++            (file.script_rules.as_slice(), Some(&file.script_ranges))
+         } else {
++            (external_rules.as_ref(), None)
++        };
++        if !script_rules.is_empty() {
++            let scripts =
++                ScriptRules { rules: script_rules, markup_directives: markup_directives.as_ref() };
+             ctx_host.rewind_sub_hosts();
+             loop {
+-                self.run_external_rules(
+-                    &external_rules,
+-                    path,
+-                    &mut ctx_host,
+-                    allocator,
+-                    js_allocator_pool,
+-                    rule_timing_store,
+-                );
+-
++                let section = ctx_host.current_sub_host();
++                let start = section.source_text_offset();
++                if script_ranges.is_none_or(|ranges| {
++                    ranges.iter().any(|range| {
++                        range.start == start && range.size() as usize == section.source_text().len()
++                    })
++                }) {
++                    self.run_external_rules(
++                        scripts,
++                        path,
++                        &mut ctx_host,
++                        allocator,
++                        js_allocator_pool,
++                        rule_timing_store,
++                    );
++                }
+                 if !ctx_host.next_sub_host() {
+                     break;
+@@ -572,4 +584,7 @@ impl Linter {
+             }
+         }
++        if let Some(file) = language_file {
++            ctx_host.add_language_file_diagnostics(file.diagnostics, markup_directives.as_ref());
++        }
+         if let Some(error) = language_plugin_error {
+             ctx_host.add_language_file_diagnostics(vec![(error, vec![])], None);
+@@ -744,5 +759,5 @@ impl Linter {
+     fn run_external_rules<'a>(
+         &self,
+-        external_rules: &[(ExternalRuleId, ExternalOptionsId, AllowWarnDeny)],
++        external_rules: ScriptRules<'_>,
+         path: &Path,
+         ctx_host: &mut Rc<ContextHost<'a>>,
+@@ -751,8 +766,4 @@ impl Linter {
+         rule_timing_store: Option<&RuleTimingStore>,
+     ) {
+-        if external_rules.is_empty() {
+-            return;
+-        }
+-
+         let ctx_host = Rc::get_mut(ctx_host).unwrap();
+
+@@ -831,5 +842,5 @@ impl Linter {
+     fn run_external_rules<'a>(
+         &self,
+-        _external_rules: &[(ExternalRuleId, ExternalOptionsId, AllowWarnDeny)],
++        _external_rules: ScriptRules<'_>,
+         _path: &Path,
+         _ctx_host: &mut Rc<ContextHost<'a>>,
+@@ -849,5 +860,5 @@ impl Linter {
+     fn clone_into_fixed_size_allocator_and_run_external_rules(
+         &self,
+-        external_rules: &[(ExternalRuleId, ExternalOptionsId, AllowWarnDeny)],
++        external_rules: ScriptRules<'_>,
+         path: &Path,
+         ctx_host: &ContextHost<'_>,
+@@ -925,5 +936,5 @@ impl Linter {
+     fn convert_and_call_external_linter(
+         &self,
+-        external_rules: &[(ExternalRuleId, ExternalOptionsId, AllowWarnDeny)],
++        ScriptRules { rules: external_rules, markup_directives }: ScriptRules<'_>,
+         path: &Path,
+         ctx_host: &ContextHost<'_>,
+@@ -1096,5 +1107,10 @@ impl Linter {
+                     // plugin's own name (`vue/no-v-html` for `vuejs/no-v-html`)
+                     let directive_rule_names = self.config.directive_rule_names(external_rule_id);
+-                    if ctx_host.disable_directives().contains_any(&directive_rule_names, span) {
++                    if ctx_host.disable_directives().contains_any(&directive_rule_names, span)
++                        || markup_directives.is_some_and(|directives| {
++                            let offset = ctx_host.current_sub_host().source_text_offset();
++                            directives.contains_any(&directive_rule_names, span.move_right(offset))
++                        })
++                    {
+                         continue;
+                     }

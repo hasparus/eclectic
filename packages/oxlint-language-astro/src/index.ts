@@ -1,4 +1,4 @@
-import { markupComments, markupReferences } from "./markup.js";
+import { markupComments, markupReferences, scriptRanges } from "./markup.js";
 import { parseForESLint } from "./parser.js";
 
 type Parsed = ReturnType<typeof parseForESLint>;
@@ -11,6 +11,7 @@ type Loaded = {
   parserServices: Parsed["services"];
   markupReferences: ReturnType<typeof markupReferences>;
   markupComments: ReturnType<typeof markupComments>;
+  scriptRanges: ReturnType<typeof scriptRanges>;
 };
 
 const astro = {
@@ -58,6 +59,7 @@ const astro = {
       parserServices: parsed.services,
       markupReferences: markupReferences(parsed, sourceText),
       markupComments: markupComments(parsed),
+      scriptRanges: scriptRanges(parsed, sourceText),
     };
   },
 };

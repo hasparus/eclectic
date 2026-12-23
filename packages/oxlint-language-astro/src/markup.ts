@@ -76,6 +76,23 @@ function addClientOnlyImports(
   });
 }
 
+export function scriptRanges({ ast, visitorKeys }: Parsed, source: string): AST.Range[] {
+  const ranges: AST.Range[] = [];
+  if (!source.includes("<script")) return ranges;
+  const fragment = ast.body.find((node) => node.type === "AstroFragment");
+  if (!fragment) return ranges;
+  traverseNodes(fragment, {
+    visitorKeys,
+    enterNode(node, parent) {
+      if (node.type !== "AstroRawText" || parent?.type !== "JSXElement") return;
+      const { name } = parent.openingElement;
+      if (name.type === "JSXIdentifier" && name.name === "script") ranges.push(node.range);
+    },
+    leaveNode() {},
+  });
+  return ranges;
+}
+
 export function markupComments({ ast }: Parsed): MarkupComment[] {
   const fragment = ast.body.find((node) => node.type === "AstroFragment");
   if (!fragment) return [];

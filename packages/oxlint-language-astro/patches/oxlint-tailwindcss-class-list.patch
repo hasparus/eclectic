@@ -1,0 +1,194 @@
+diff --git a/packages/docs/es/settings.md b/packages/docs/es/settings.md
+index 9522e28..097ae82 100644
+--- a/packages/docs/es/settings.md
++++ b/packages/docs/es/settings.md
+@@ -155,5 +155,5 @@ El plugin escanea estas ubicaciones por defecto:
+ | Tipo                 | Defaults                                                                                                           |
+ | -------------------- | ------------------------------------------------------------------------------------------------------------------ |
+-| Atributos            | `className`, `class` (JSX)                                                                                         |
++| Atributos            | `className`, `class` (JSX), `class:list` (Astro AST)                                                               |
+ | Callees              | `cn`, `clsx`, `cva`, `twMerge`, `tv`, `cx`, `classnames`, `ctl`, `twJoin`, `cc`, `clb`, `cnb`, `objstr`, `classed` |
+ | Tags                 | `` tw`...` `` (tagged template literals)                                                                           |
+diff --git a/packages/docs/settings.md b/packages/docs/settings.md
+index 6066a65..542c910 100644
+--- a/packages/docs/settings.md
++++ b/packages/docs/settings.md
+@@ -150,5 +150,5 @@ The plugin scans these locations by default:
+ | Kind              | Defaults                                                                                                           |
+ | ----------------- | ------------------------------------------------------------------------------------------------------------------ |
+-| Attributes        | `className`, `class` (JSX)                                                                                         |
++| Attributes        | `className`, `class` (JSX), `class:list` (Astro AST)                                                               |
+ | Callees           | `cn`, `clsx`, `cva`, `twMerge`, `tv`, `cx`, `classnames`, `ctl`, `twJoin`, `cc`, `clb`, `cnb`, `objstr`, `classed` |
+ | Tags              | `` tw`...` `` (tagged template literals)                                                                           |
+diff --git a/packages/oxlint-tailwindcss/src/utils/extractors.ts b/packages/oxlint-tailwindcss/src/utils/extractors.ts
+index 76763d2..b7794de 100644
+--- a/packages/oxlint-tailwindcss/src/utils/extractors.ts
++++ b/packages/oxlint-tailwindcss/src/utils/extractors.ts
+@@ -121,5 +121,5 @@ const DEFAULT_VARIABLE_PATTERNS = [/^classNames?$/, /^classes$/, /^styles?$/]
+
+ export const DEFAULT_EXTRACTOR_CONFIG: ExtractorConfig = {
+-  attributes: ['className', 'class'],
++  attributes: ['className', 'class', 'class:list'],
+   // No default attribute patterns — exact `attributes` matching is the default
+   // (#134). Opt in via `settings.tailwindcss.attributePatterns` for props like
+@@ -447,5 +447,8 @@ export function extractFromJSXAttribute(
+   config: ExtractorConfig = DEFAULT_EXTRACTOR_CONFIG,
+ ): ClassLocation[] {
+-  const name = node.name.type === 'JSXIdentifier' ? node.name.name : undefined
++  const name =
++    node.name.type === 'JSXIdentifier'
++      ? node.name.name
++      : `${node.name.namespace.name}:${node.name.name.name}`
+   // Exact `attributes` match, or a regex `attributePatterns` match (#134) — the
+   // latter lets `*ClassName` conventions (React Native / Uniwind) be caught
+@@ -477,4 +480,9 @@ export function extractFromJSXAttribute(
+   if (node.value.type === 'JSXExpressionContainer') {
+     const expr = node.value.expression
++    if (name === 'class:list') {
++      const locations = extractFromExpression(expr, [], true)
++      for (const location of locations) location.partial = true
++      return withOrigin(locations, hostOrigin)
++    }
+     // classNames={{ root: "flex flex-col", label: "text-sm" }} — extract string values.
+     // Object values are prop payloads, not the host's own final class list, so
+@@ -800,5 +808,9 @@ function extractLookupTable(
+  * receive a fresh array.
+  */
+-function extractFromExpression(node: ESTree.Node, out: ClassLocation[] = []): ClassLocation[] {
++function extractFromExpression(
++  node: ESTree.Node,
++  out: ClassLocation[] = [],
++  classList = false,
++): ClassLocation[] {
+   // `"…" as string`, `[…] satisfies string[]`, `x!`: the same value underneath.
+   while (
+@@ -825,6 +837,6 @@ function extractFromExpression(node: ESTree.Node, out: ClassLocation[] = []): Cl
+
+   if (node.type === 'ConditionalExpression') {
+-    extractFromExpression((node as ESTree.ConditionalExpression).consequent, out)
+-    extractFromExpression((node as ESTree.ConditionalExpression).alternate, out)
++    extractFromExpression((node as ESTree.ConditionalExpression).consequent, out, classList)
++    extractFromExpression((node as ESTree.ConditionalExpression).alternate, out, classList)
+     return out
+   }
+@@ -834,6 +846,6 @@ function extractFromExpression(node: ESTree.Node, out: ClassLocation[] = []): Cl
+   if (node.type === 'LogicalExpression') {
+     const { operator, left, right } = node as ESTree.LogicalExpression
+-    if (operator !== '&&') extractFromExpression(left, out)
+-    return extractFromExpression(right, out)
++    if (operator !== '&&') extractFromExpression(left, out, classList)
++    return extractFromExpression(right, out, classList)
+   }
+
+@@ -845,8 +857,8 @@ function extractFromExpression(node: ESTree.Node, out: ClassLocation[] = []): Cl
+     if (object.type === 'ObjectExpression') {
+       for (const prop of (object as ESTree.ObjectExpression).properties) {
+-        if (prop.type === 'Property') extractFromExpression(prop.value, out)
++        if (prop.type === 'Property') extractFromExpression(prop.value, out, classList)
+       }
+     } else if (object.type === 'ArrayExpression') {
+-      extractFromExpression(object, out)
++      extractFromExpression(object, out, classList)
+     }
+     return out
+@@ -864,5 +876,5 @@ function extractFromExpression(node: ESTree.Node, out: ClassLocation[] = []): Cl
+     for (const element of (node as ESTree.ArrayExpression).elements) {
+       if (element && element.type !== 'SpreadElement') {
+-        extractFromExpression(element, out)
++        extractFromExpression(element, out, classList)
+       }
+     }
+@@ -874,9 +886,11 @@ function extractFromExpression(node: ESTree.Node, out: ClassLocation[] = []): Cl
+   if (node.type === 'ObjectExpression') {
+     for (const prop of (node as ESTree.ObjectExpression).properties) {
+-      if (
+-        prop.type === 'Property' &&
++      if (prop.type !== 'Property') continue
++      if (classList && !prop.computed && prop.key.type === 'Identifier') {
++        out.push({ value: prop.key.name, node: prop.key, range: prop.key.range })
++      } else if (
+         prop.key.type === 'Literal' &&
+         typeof prop.key.value === 'string' &&
+-        !isStyleDeclaration(prop.key.value, prop.value)
++        (classList || !isStyleDeclaration(prop.key.value, prop.value))
+       ) {
+         out.push({
+diff --git a/packages/oxlint-tailwindcss/src/utils/report.ts b/packages/oxlint-tailwindcss/src/utils/report.ts
+index 27a32ca..e272532 100644
+--- a/packages/oxlint-tailwindcss/src/utils/report.ts
++++ b/packages/oxlint-tailwindcss/src/utils/report.ts
+@@ -92,5 +92,7 @@ export function reportClassReplacements(
+     const primaryData: Record<string, string> = { className: cls, [replacementKey]: replacement }
+
+-    if (i === 0) {
++    if (loc.node.type === 'Identifier') {
++      report({ node: loc.node, messageId, data: primaryData })
++    } else if (i === 0) {
+       report({
+         node: loc.node,
+@@ -149,4 +151,8 @@ export function reportClassSuggestion(
+   )
+   const report = (context as { report: (d: unknown) => void }).report
++  if (loc.node.type === 'Identifier') {
++    report({ node: loc.node, messageId: options.messageId, data: options.data })
++    return
++  }
+   report({
+     node: loc.node,
+diff --git a/packages/oxlint-tailwindcss/tests/utils/extractors.test.ts b/packages/oxlint-tailwindcss/tests/utils/extractors.test.ts
+index cda80fe..ff7a103 100644
+--- a/packages/oxlint-tailwindcss/tests/utils/extractors.test.ts
++++ b/packages/oxlint-tailwindcss/tests/utils/extractors.test.ts
+@@ -45,4 +45,52 @@ function jsxAttribute(hostName: string, value: ESTree.Node): ESTree.JSXAttribute
+ }
+
++describe('Astro class:list', () => {
++  function directive(expression: object, namespace = 'class') {
++    const attribute = jsxAttribute('div', {
++      type: 'JSXExpressionContainer',
++      expression,
++    } as ESTree.Node)
++    return {
++      ...attribute,
++      name: {
++        type: 'JSXNamespacedName',
++        namespace: { type: 'JSXIdentifier', name: namespace },
++        name: { type: 'JSXIdentifier', name: 'list' },
++      },
++    } as ESTree.JSXAttribute
++  }
++
++  it('reads class keys, not conditions, even inside a conditional array', () => {
++    const map = {
++      type: 'ObjectExpression',
++      properties: [
++        { type: 'Property', key: stringLiteral('flex'), value: stringLiteral('not-a-class') },
++        { type: 'Property', key: stringLiteral('itms-center'), value: { type: 'Identifier' } },
++      ],
++    }
++    const items = {
++      type: 'ArrayExpression',
++      elements: [
++        stringLiteral('grid'),
++        { type: 'LogicalExpression', operator: '&&', left: stringLiteral('ignore'), right: map },
++      ],
++    }
++    expect(extractFromJSXAttribute(directive(map)).map((loc) => loc.value)).toEqual([
++      'flex',
++      'itms-center',
++    ])
++    const locations = extractFromJSXAttribute(directive(items))
++    expect(locations.map((loc) => loc.value)).toEqual(['grid', 'flex', 'itms-center'])
++    expect(locations.every((loc) => loc.origin !== 'jsx-native' || loc.partial)).toBe(true)
++    expect(extractFromJSXAttribute(directive(items, 'data'))).toEqual([])
++    expect(
++      extractFromJSXAttribute(directive(items), {
++        ...DEFAULT_EXTRACTOR_CONFIG,
++        attributes: ['class'],
++      }),
++    ).toEqual([])
++  })
++})
++
+ describe('extractor origin (issue #117)', () => {
+   it('tags a literal on a native (lowercase) host as jsx-native', () => {

@@ -74,16 +74,136 @@ integration("one pass checks frontmatter, unsuppressed markup and both client sc
   ]);
 });
 
-integration("type-aware JS rules resolve imports inside Astro template expressions", () => {
-  const filename = "examples/typed/Typed.astro";
-  const reports = lint([filename], { config: "examples/typed/experimental-oxlint.json" });
-  expect(reports.sort((a, b) => a.line - b.line)).toEqual([
-    { filename, line: 3, code: "eslint(no-debugger)", text: "debugger;" },
-    { filename, line: 5, code: "typed(no-misused-promises)", text: "save()" },
-    { filename, line: 7, code: "typed(no-floating-promises)", text: "save();" },
-    { filename, line: 8, code: "astro(no-set-html-directive)", text: "set:html" },
-  ]);
-});
+integration(
+  "type-aware JS rules resolve imports inside Astro template expressions",
+  () => {
+    const filename = "examples/typed/Typed.astro";
+    const reports = lint([filename], { config: "examples/typed/experimental-oxlint.json" });
+    expect(reports.sort((a, b) => a.line - b.line)).toEqual([
+      { filename, line: 3, code: "eslint(no-debugger)", text: "debugger;" },
+      { filename, line: 5, code: "typed(no-misused-promises)", text: "save()" },
+      { filename, line: 7, code: "typed(no-floating-promises)", text: "save();" },
+      { filename, line: 8, code: "astro(no-set-html-directive)", text: "set:html" },
+      { filename, line: 9, code: "eslint(no-debugger)", text: "debugger;" },
+      {
+        filename,
+        line: 10,
+        code: "better-tailwindcss(no-unknown-classes)",
+        text: "invalid-typed-client",
+      },
+    ]);
+  },
+  30_000,
+);
+
+integration(
+  "JS rules see separate client programs, not JSON, with local and markup directives",
+  () => {
+    const directory = mkdtempSync(join(root, "client-test-"));
+    try {
+      const file = join(directory, "Client.astro");
+      const filename = relative(root, file);
+      writeFileSync(
+        file,
+        [
+          "<p>🌵</p>",
+          "<script>",
+          "  // eslint-disable-next-line better-tailwindcss/no-unknown-classes",
+          "  cn('ignore-this-one');",
+          "  cn('invalid-first-client');",
+          "</script>",
+          '<script type="application/json">{"text":"not-a-class"}</script>',
+          '<script type="text/plain">cn("not-js")</script>',
+          "<!-- eslint-disable better-tailwindcss/no-unknown-classes -->",
+          "<script>cn('also-ignored');</script>",
+          "<!-- eslint-enable better-tailwindcss/no-unknown-classes -->",
+          "<script is:inline>cn('invalid-last-client');</script>",
+        ].join("\r\n"),
+      );
+      const code = "better-tailwindcss(no-unknown-classes)";
+      expect(lint([filename]).sort((a, b) => a.line - b.line)).toEqual([
+        { filename, line: 5, code, text: "invalid-first-client" },
+        { filename, line: 12, code, text: "invalid-last-client" },
+      ]);
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  },
+);
+
+const tailwind = process.env.OXLINT_TAILWINDCSS;
+test.skipIf(!cli || !tailwind)(
+  "oxlint-tailwindcss checks and fixes all three Astro regions once",
+  () => {
+    const directory = mkdtempSync(join(root, "tailwind-test-"));
+    try {
+      const file = join(directory, "Card.astro");
+      const filename = relative(root, file);
+      const config = relative(root, join(directory, "config.json"));
+      const options = {
+        categories: { correctness: "off" },
+        languagePlugins: ["../dist/index.js"],
+        jsPlugins: [tailwind],
+        settings: { tailwindcss: { entryPoint: "examples/tailwind.css" } },
+        rules: {
+          "tailwindcss/no-duplicate-classes": "error",
+          "tailwindcss/no-unknown-classes": "error",
+          "tailwindcss/enforce-sort-order": "error",
+        },
+      };
+      writeFileSync(join(root, config), JSON.stringify(options));
+      const source = [
+        "---",
+        "const x = cn('flex flex');",
+        "---",
+        '<p title="Título 🌵" class="grid grid">Hi</p>',
+        "<div class:list={['p-4', x && 'itms-center']} />",
+        "<div class:list={{'p-2 p-2': x, 'invalid-key': x}} />",
+        '<div data:list="not-a-class" />',
+        "<script>",
+        "  const x = cn('p-4 flex');",
+        "</script>",
+        "<script is:inline>cn('block block')</script>",
+        "<div class:list={{flxe: x, [x]: 'not-a-class'}} />",
+      ].join("\r\n");
+      writeFileSync(file, source);
+      const duplicate = "tailwindcss(no-duplicate-classes)";
+      const unknown = "tailwindcss(no-unknown-classes)";
+      expect(
+        lint([filename], { config }).sort(
+          (a, b) => a.line - b.line || a.text.localeCompare(b.text),
+        ),
+      ).toEqual([
+        { filename, line: 2, code: duplicate, text: "'flex flex'" },
+        { filename, line: 4, code: duplicate, text: '"grid grid"' },
+        { filename, line: 5, code: unknown, text: "'itms-center'" },
+        { filename, line: 6, code: unknown, text: "'invalid-key'" },
+        { filename, line: 6, code: duplicate, text: "'p-2 p-2'" },
+        { filename, line: 9, code: "tailwindcss(enforce-sort-order)", text: "'p-4 flex'" },
+        { filename, line: 11, code: duplicate, text: "'block block'" },
+        { filename, line: 12, code: unknown, text: "flxe" },
+      ]);
+      const valid = source
+        .replace("itms-center", "items-center")
+        .replace("invalid-key", "hidden")
+        .replace("flxe", "flex");
+      writeFileSync(file, valid);
+      expect(lint([filename], { config, fix: true })).toEqual([]);
+      const fixed = valid
+        .replace("flex flex", "flex")
+        .replace("grid grid", "grid")
+        .replace("p-2 p-2", "p-2")
+        .replace("p-4 flex", "flex p-4")
+        .replace("block block", "block");
+      expect(readFileSync(file, "utf8")).toBe(fixed);
+      expect(lint([filename], { config, fix: true })).toEqual([]);
+      expect(readFileSync(file, "utf8")).toBe(fixed);
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  },
+  30_000,
+);
 
 integration("native and Astro fixes compose without changing Unicode or line endings", () => {
   const directory = mkdtempSync(join(root, "fix-test-"));
