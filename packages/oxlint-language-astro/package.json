@@ -1,6 +1,6 @@
 {
   "name": "@hasparus/oxlint-language-astro",
-  "version": "0.1.0-alpha.0",
+  "version": "0.1.0",
   "description": "Astro template support for the experimental Oxlint languagePlugins API",
   "repository": {
     "type": "git",
@@ -9,8 +9,7 @@
   },
   "files": ["dist"],
   "publishConfig": {
-    "access": "public",
-    "tag": "alpha"
+    "access": "public"
   },
   "type": "module",
   "engines": {

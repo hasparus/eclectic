@@ -14,12 +14,12 @@ The prototype runs two passes in one invocation:
 - Resolved references to frontmatter variables, including writes, type uses and Astro’s implicit `Props` reference. This lets `no-unused-vars` and `prefer-const` account for markup without counting shadowed names or client-script variables.
 - HTML comments and JS comments in template expressions, with their original UTF-16 ranges. The host applies suppression directives and converts diagnostic ranges to UTF-8 bytes.
 
-## Try the alpha
+## Installation
 
-Build the Oxlint prototype as shown below. Installing this plugin alone does not add `languagePlugins` to released Oxlint. The API can change between alpha versions.
+Build the Oxlint prototype as shown below. Installing this plugin alone does not add `languagePlugins` to released Oxlint.
 
 ```sh
-npm install -D @hasparus/oxlint-language-astro@alpha eslint-plugin-astro@3.2.3
+npm install -D @hasparus/oxlint-language-astro eslint-plugin-astro@3.2.3
 ```
 
 In `.oxlintrc.json`:
