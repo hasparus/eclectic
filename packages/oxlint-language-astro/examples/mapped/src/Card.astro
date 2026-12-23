@@ -1,0 +1,16 @@
+---
+import { ready, save } from "./api";
+const label = "Título 🌵";
+let count = 0;
+save();
+---
+<p class="invalid-template">{label}</p>
+<div class:list={["p-4", ready() && "invalid-list", { "invalid-key": count }]} />
+<button onclick={() => count++}>{save() ? "saved" : "pending"}</button>
+<p set:html={label} />
+<script>
+  import { save } from "./api";
+  save();
+  cn("invalid-client");
+  debugger;
+</script>
